@@ -1,7 +1,11 @@
 #ifndef FILE_OPERATIONS_H
 #define FILE_OPERATIONS_H
 
-void saveToFile(char** matrix, int total_rows);
-void loadFromFile(char*** matrix, int* total_rows);
+#include "snapshot.h"
+
+void saveToFile(const Snapshot* text);
+
+// Returns 1 if the text was replaced. After an error the text stays as it was.
+int loadFromFile(Snapshot* text);
 
 #endif

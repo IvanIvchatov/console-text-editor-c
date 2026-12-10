@@ -1,25 +1,46 @@
 #include "snapshot.h"
 #include <stdio.h>
-#include <string.h>
 #include <stdlib.h>
+#include <string.h>
 
-Snapshot previous_stack[3];
-int previous_top = 0;
+static Snapshot previous_stack[HISTORY_SIZE];
+static int previous_top = 0;
 
-Snapshot future_stack[3];
-int future_top = 0;
+static Snapshot future_stack[HISTORY_SIZE];
+static int future_top = 0;
 
-Snapshot copySnapshot(char** matrix, int total_rows) {
-    Snapshot s;
-    s.total_rows = total_rows;
-    s.matrix = (char**)malloc(total_rows * sizeof(char*));
-    for (int i = 0; i < total_rows; i++) {
-        s.matrix[i] = (char*)malloc((strlen(matrix[i]) + 1) * sizeof(char));
-        strcpy(s.matrix[i], matrix[i]);
+int createEmptyText(Snapshot* s) {
+    s->total_rows = 0;
+    s->matrix = malloc(sizeof(char*));
+    if (s->matrix == NULL) return 0;
+    s->matrix[0] = calloc(1, 1);
+    if (s->matrix[0] == NULL) {
+        freeSnapshot(s);
+        return 0;
     }
-    return s;
+    s->total_rows = 1;
+    return 1;
 }
-void freeSnapshot (Snapshot* s) {
+
+int copySnapshot(const Snapshot* source, Snapshot* copy) {
+    copy->total_rows = 0;
+    copy->matrix = malloc(source->total_rows * sizeof(char*));
+    if (copy->matrix == NULL) return 0;
+
+    for (int i = 0; i < source->total_rows; i++) {
+        size_t size = strlen(source->matrix[i]) + 1;
+        copy->matrix[i] = malloc(size);
+        if (copy->matrix[i] == NULL) {
+            freeSnapshot(copy);  // total_rows counts only the rows copied so far
+            return 0;
+        }
+        memcpy(copy->matrix[i], source->matrix[i], size);
+        copy->total_rows++;
+    }
+    return 1;
+}
+
+void freeSnapshot(Snapshot* s) {
     for (int i = 0; i < s->total_rows; i++) {
         free(s->matrix[i]);
     }
@@ -27,57 +48,53 @@ void freeSnapshot (Snapshot* s) {
     s->total_rows = 0;
     s->matrix = NULL;
 }
-void pushPrevious(char** matrix, int total_rows) {
-    if (previous_top == 3) {
-        freeSnapshot(&previous_stack[0]);
-        for (int i = 0; i < 2; i++) {
-            previous_stack[i] = previous_stack[i+1];
+
+// Puts the snapshot on the stack, a full stack loses its oldest one.
+static void push(Snapshot* stack, int* top, Snapshot s) {
+    if (*top == HISTORY_SIZE) {
+        freeSnapshot(&stack[0]);
+        for (int i = 0; i < HISTORY_SIZE - 1; i++) {
+            stack[i] = stack[i + 1];
         }
-        previous_top --;
+        (*top)--;
     }
-    previous_stack[previous_top++] =copySnapshot(matrix, total_rows);
+    stack[(*top)++] = s;
 }
-void clearStack(Snapshot* stack, int* top) {
+
+static void clearStack(Snapshot* stack, int* top) {
     for (int i = 0; i < *top; i++) {
         freeSnapshot(&stack[i]);
     }
     *top = 0;
 }
-void previousCommand(char*** matrix, int* total_rows) {
+
+void rememberPrevious(Snapshot before) {
+    push(previous_stack, &previous_top, before);
+    clearStack(future_stack, &future_top);
+}
+
+// Undo and redo only move the text between the stacks, so they need no new memory.
+void previousCommand(Snapshot* text) {
     if (previous_top == 0) {
         printf("Error: No previous command found.\n");
         return;
     }
-    if (future_top == 3) {
-        freeSnapshot(&future_stack[0]);
-        for (int i = 0; i < 2; i++) {
-            future_stack[i] = future_stack[i+1];
-
-        }
-        future_top --;
-    }
-    future_stack[future_top++] = copySnapshot(*matrix, *total_rows);
-    for (int i = 0; i < *total_rows; i++) free((*matrix)[i]);
-    free(*matrix);
-    Snapshot s = previous_stack[--previous_top];
-    *total_rows = s.total_rows;
-    *matrix = s.matrix;
+    push(future_stack, &future_top, *text);
+    *text = previous_stack[--previous_top];
     printf("Undo done.\n");
-
 }
-void futureCommand(char*** matrix, int* total_rows) {
+
+void futureCommand(Snapshot* text) {
     if (future_top == 0) {
         printf("Error: No future command found.\n");
         return;
     }
+    push(previous_stack, &previous_top, *text);
+    *text = future_stack[--future_top];
+    printf("Redo done.\n");
+}
 
-    pushPrevious(*matrix, *total_rows);
-
-
-    for (int i = 0; i < *total_rows; i++) free((*matrix)[i]);
-    free(*matrix);
-    Snapshot s = future_stack[--future_top];
-    *total_rows = s.total_rows;
-    *matrix = s.matrix;
-    printf("redo done.\n");
+void clearHistory(void) {
+    clearStack(previous_stack, &previous_top);
+    clearStack(future_stack, &future_top);
 }
