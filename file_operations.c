@@ -1,68 +1,71 @@
 #include "file_operations.h"
+#include "input.h"
 #include <stdio.h>
-#include <string.h>
 #include <stdlib.h>
 
+void saveToFile(const Snapshot* text) {
+    char* filename;
+    if (!askLine("Enter file name to save: ", &filename)) return;
 
-void saveToFile(char** matrix, int total_rows) {
-    char filename[128];
-    printf("Enter file name to save: ");
-    if (scanf("%s", filename) != 1) return;
     FILE* file = fopen(filename, "w");
     if (file == NULL) {
         printf("Error: Could not create file %s\n", filename);
+        free(filename);
         return;
     }
-    int i = 0;
-    while (i < total_rows) {
-        fprintf(file, "%s\n", matrix[i]);
-        i++;
+    for (int i = 0; i < text->total_rows; i++) {
+        fprintf(file, "%s\n", text->matrix[i]);
     }
 
-    fclose(file);
-    printf("Text successfully saved to %s\n", filename);
+    // A full disk may be noticed only when the file is closed.
+    int failed = ferror(file);
+    failed = fclose(file) != 0 || failed;
+    if (failed) {
+        printf("Error: Could not write to %s\n", filename);
+    } else {
+        printf("Text successfully saved to %s\n", filename);
+    }
+    free(filename);
 }
 
-void loadFromFile (char*** matrix, int* total_rows) {
-    char filename[128];
-    char buffer[256];
-    printf("Enter file name to load: ");
-    if (scanf("%s", filename) != 1) return;
+static int readRows(FILE* file, Snapshot* loaded) {
+    char* line;
+    ReadResult result;
+    while ((result = readLine(file, &line)) == READ_OK) {
+        char** matrix = realloc(loaded->matrix, (loaded->total_rows + 1) * sizeof(char*));
+        if (matrix == NULL) {
+            free(line);
+            return 0;
+        }
+        loaded->matrix = matrix;
+        loaded->matrix[loaded->total_rows++] = line;
+    }
+    if (result == READ_ERROR) return 0;
+    return loaded->total_rows > 0 || createEmptyText(loaded);
+}
+
+int loadFromFile(Snapshot* text) {
+    char* filename;
+    if (!askLine("Enter file name to load: ", &filename)) return 0;
+
     FILE* file = fopen(filename, "r");
     if (file == NULL) {
         printf("Error: Could not open file %s\n", filename);
-        return;
-    }
-    int i;
-    for (i = 0; i < *total_rows; i++) {
-        free((*matrix)[i]);
-    }
-    free(*matrix);
-    *total_rows = 0;
-    *matrix = NULL;
-
-    while (fgets(buffer, sizeof(buffer), file) != NULL) {
-        int len = (int)strlen(buffer);
-        if (len > 0 && buffer[len - 1] == '\n') {
-            buffer[len - 1] = '\0';
-            len--;
-        }
-
-
-        (*total_rows)++;
-        *matrix = (char**)realloc(*matrix, (*total_rows) * sizeof(char*));
-        (*matrix)[*total_rows - 1] = (char*)malloc((len + 1) * sizeof(char));
-        strcpy((*matrix)[*total_rows - 1], buffer);
+        free(filename);
+        return 0;
     }
 
+    Snapshot loaded = {NULL, 0};
+    int success = readRows(file, &loaded);
     fclose(file);
-    printf("Text successfully loaded from %s. Total rows: %d\n", filename, *total_rows);
-
-    if (*total_rows == 0) {
-        *total_rows = 1;
-        *matrix = (char**)malloc((*total_rows) * sizeof(char*));
-        (*matrix)[0] = (char*)malloc(1 * sizeof(char));
-        (*matrix)[0][0] = '\0';
+    if (success) {
+        freeSnapshot(text);
+        *text = loaded;
+        printf("Text successfully loaded from %s. Total rows: %d\n", filename, text->total_rows);
+    } else {
+        freeSnapshot(&loaded);
+        printf("Error: Could not read file %s\n", filename);
     }
-
+    free(filename);
+    return success;
 }

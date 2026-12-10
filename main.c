@@ -1,24 +1,29 @@
-#define _CRT_SECURE_NO_WARNINGS
 #include <stdio.h>
-
 #include <stdlib.h>
 
+#include "file_operations.h"
+#include "input.h"
 #include "snapshot.h"
 #include "text_operations.h"
-#include "file_operations.h"
 
+enum {
+    APPEND = 1,
+    NEW_LINE,
+    SAVE,
+    LOAD,
+    PRINT,
+    INSERT,
+    SEARCH,
+    DELETE_TEXT,
+    COPY,
+    CUT,
+    PASTE,
+    UNDO,
+    REDO,
+    EXIT
+};
 
-
-
-
-
-
-
-
-
-
-
-void printMenu() {
+static void printMenu(void) {
     printf("\n--- TEXT EDITOR MENU ---\n");
     printf("1. Append text to the end\n");
     printf("2. Start a new line\n");
@@ -31,99 +36,95 @@ void printMenu() {
     printf("9. Copy text\n");
     printf("10. Cut text\n");
     printf("11. Paste text\n");
-    printf("12. undo\n");
-    printf("13. redo\n");
+    printf("12. Undo\n");
+    printf("13. Redo\n");
     printf("14. Exit\n");
-    printf("Choose the command: ");
 }
 
+static int edit(int command, Snapshot* text, char** clipboard) {
+    switch (command) {
+    case APPEND:      return appendText(text);
+    case NEW_LINE:    return startNewLine(text);
+    case LOAD:        return loadFromFile(text);
+    case INSERT:      return insertWithReplacement(text);
+    case DELETE_TEXT: return deleteText(text);
+    case CUT:         return cutText(text, clipboard);
+    case PASTE:       return pasteText(text, *clipboard);
+    }
+    return 0;
+}
 
-int menu()
-{
-    int is_running = 0;
-    int total_rows = 1;
-	char* clipboard = NULL;
-    char** text_matrix = (char**)malloc(total_rows * sizeof(char*));
-    text_matrix[0] = (char*)malloc(1 * sizeof(char));
-    text_matrix[0][0] = '\0';
-    while (is_running != 14) {
+// Only a command that has changed the text goes to the undo history.
+static void editWithHistory(int command, Snapshot* text, char** clipboard) {
+    Snapshot before;
+    if (!copySnapshot(text, &before)) {
+        printf("Error: Not enough memory!\n");
+        return;
+    }
+    if (edit(command, text, clipboard)) {
+        rememberPrevious(before);
+    } else {
+        freeSnapshot(&before);
+    }
+}
+
+static void runEditor(Snapshot* text) {
+    char* clipboard = NULL;
+    int command = 0;
+
+    while (command != EXIT) {
         printMenu();
-        int result = scanf("%d", &is_running);
-        if (result == 0) {
-            printf("Invalid input! Please enter a number between 1 and 14.\n");
-            int c;
-            while ((c = getchar()) != '\n' && c != EOF);
+        if (!askNumber("Choose the command: ", &command)) {
+            if (feof(stdin) || ferror(stdin)) break;
             continue;
         }
-        int c;
-        while ((c = getchar()) != '\n' && c != EOF);
-        switch (is_running) {
-        case 1:
-                pushPrevious(text_matrix, total_rows);
-                clearStack(future_stack, &future_top);
-			appendText(text_matrix, total_rows);
-            break;
-        case 2:
-                pushPrevious(text_matrix, total_rows);
-                clearStack(future_stack, &future_top);
-            startNewLine(&text_matrix, &total_rows);
-            break;
-        case 3:
-            saveToFile(text_matrix, total_rows);
-            break;
-        case 4:
-			loadFromFile(&text_matrix, &total_rows);
-            break;
-        case 5:
-            PrintText(text_matrix, total_rows);
-            break;
-        case 6:
-                pushPrevious(text_matrix, total_rows);
-                clearStack(future_stack, &future_top);
-            insertWithReplacement(text_matrix, total_rows);
-            break;
-        case 7:
-            searchText(text_matrix, total_rows);
-            break;
-        case 8:
-                pushPrevious(text_matrix, total_rows);
-                clearStack(future_stack, &future_top);
-                deleteText(text_matrix, total_rows);
-                break;
-		case 9:
-                copyText(text_matrix, total_rows, &clipboard);
-            break;
-		case 10:
-                pushPrevious(text_matrix, total_rows);
-                clearStack(future_stack, &future_top);
-                cutText(text_matrix, total_rows, &clipboard);
-			break;
 
-        case 11:
-                pushPrevious(text_matrix, total_rows);
-                clearStack(future_stack, &future_top);
-                pasteText(text_matrix, total_rows, clipboard);
-                break;
-            case 12:
-                previousCommand(&text_matrix, &total_rows);
-                break;
-            case 13:
-                futureCommand(&text_matrix, &total_rows);
-                break;
-            case 14:
-                break;
+        switch (command) {
+        case APPEND:
+        case NEW_LINE:
+        case LOAD:
+        case INSERT:
+        case DELETE_TEXT:
+        case CUT:
+        case PASTE:
+            editWithHistory(command, text, &clipboard);
+            break;
+        case SAVE:
+            saveToFile(text);
+            break;
+        case PRINT:
+            printText(text);
+            break;
+        case SEARCH:
+            searchText(text);
+            break;
+        case COPY:
+            copyText(text, &clipboard);
+            break;
+        case UNDO:
+            previousCommand(text);
+            break;
+        case REDO:
+            futureCommand(text);
+            break;
+        case EXIT:
+            break;
         default:
             printf("Unknown command! Please choose between 1 and 14.\n");
             break;
         }
     }
-
-    return 0;
+    free(clipboard);
 }
 
-
-
-int main() {
-    menu();
+int main(void) {
+    Snapshot text;
+    if (!createEmptyText(&text)) {
+        printf("Error: Not enough memory!\n");
+        return 1;
+    }
+    runEditor(&text);
+    freeSnapshot(&text);
+    clearHistory();
     return 0;
 }

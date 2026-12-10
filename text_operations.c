@@ -1,269 +1,186 @@
 #include "text_operations.h"
+#include "input.h"
 #include <stdio.h>
-#include <string.h>
 #include <stdlib.h>
+#include <string.h>
 
-void appendText(char** matrix, int total_rows) {
-    char buffer[128];
-    printf("Enter text to append: ");
-
-    if (fgets(buffer, sizeof(buffer), stdin) == NULL) return;
-
-    int len = (int)strlen(buffer);
-    if (len > 0 && buffer[len - 1] == '\n') {
-        buffer[len - 1] = '\0';
+// Makes the row big enough for the given length. The old row stays valid if there is no memory.
+static int resizeRow(char** row, size_t length) {
+    char* resized = realloc(*row, length + 1);
+    if (resized == NULL) {
+        printf("Error: Not enough memory!\n");
+        return 0;
     }
-
-    int old_len = (int)strlen(matrix[total_rows - 1]);
-    int new_len = (int)strlen(buffer);
-    int total_len = old_len + new_len;
-
-    matrix[total_rows - 1] = (char*)realloc(matrix[total_rows - 1], (total_len + 1) * sizeof(char));
-    strcat(matrix[total_rows - 1], buffer);
+    *row = resized;
+    return 1;
 }
 
-void PrintText(char** matrix, int total_rows) {
-    int i = 0;
-    while (i < total_rows) {
-        printf("%s\n", matrix[i]);
-        i++;
+// Asks for a line and a symbol inside it.
+static int askPosition(const Snapshot* text, int* row_index, int* sym_index) {
+    if (!askNumber("Enter line index (starting from 0): ", row_index)) return 0;
+    if (*row_index < 0 || *row_index >= text->total_rows) {
+        printf("Error: Invalid line index!\n");
+        return 0;
+    }
+
+    int length = (int)strlen(text->matrix[*row_index]);
+    char prompt[64];
+    snprintf(prompt, sizeof(prompt), "Enter symbol index (0 to %d): ", length);
+    if (!askNumber(prompt, sym_index)) return 0;
+    if (*sym_index < 0 || *sym_index > length) {
+        printf("Error: Invalid symbol index!\n");
+        return 0;
+    }
+    return 1;
+}
+
+// Asks for a part of a line: its position and the number of symbols.
+static int askRange(const Snapshot* text, const char* action, int* row_index, int* sym_index, int* count) {
+    if (!askPosition(text, row_index, sym_index)) return 0;
+
+    int available = (int)strlen(text->matrix[*row_index]) - *sym_index;
+    char prompt[64];
+    snprintf(prompt, sizeof(prompt), "Enter number of characters to %s (0 to %d): ", action, available);
+    if (!askNumber(prompt, count)) return 0;
+    if (*count < 0 || *count > available) {
+        printf("Error: Invalid number of characters!\n");
+        return 0;
+    }
+    return 1;
+}
+
+static int copyRange(const char* from, int count, char** clipboard) {
+    char* copy = malloc((size_t)count + 1);
+    if (copy == NULL) {
+        printf("Error: Not enough memory!\n");
+        return 0;
+    }
+    memcpy(copy, from, count);
+    copy[count] = '\0';
+    free(*clipboard);
+    *clipboard = copy;
+    return 1;
+}
+
+static void removeRange(char* from, int count) {
+    memmove(from, from + count, strlen(from + count) + 1);
+}
+
+int appendText(Snapshot* text) {
+    char* added;
+    if (!askLine("Enter text to append: ", &added)) return 0;
+
+    char** row = &text->matrix[text->total_rows - 1];
+    size_t old_len = strlen(*row);
+    size_t new_len = strlen(added);
+    int changed = new_len > 0 && resizeRow(row, old_len + new_len);
+    if (changed) memcpy(*row + old_len, added, new_len + 1);
+    free(added);
+    return changed;
+}
+
+void printText(const Snapshot* text) {
+    for (int i = 0; i < text->total_rows; i++) {
+        printf("%s\n", text->matrix[i]);
     }
 }
 
-void startNewLine(char*** matrix_ptr, int* total_rows_ptr) {
-    (*total_rows_ptr)++;
-    int new_total = *total_rows_ptr;
-    *matrix_ptr = (char**)realloc(*matrix_ptr, new_total * sizeof(char*));
-    int new_row_index = new_total - 1;
-    (*matrix_ptr)[new_row_index] = (char*)malloc(1 * sizeof(char));
-    (*matrix_ptr)[new_row_index][0] = '\0';
+int startNewLine(Snapshot* text) {
+    char* row = calloc(1, 1);
+    char** matrix = realloc(text->matrix, (text->total_rows + 1) * sizeof(char*));
+    if (matrix != NULL) text->matrix = matrix;
+    if (row == NULL || matrix == NULL) {
+        free(row);
+        printf("Error: Not enough memory!\n");
+        return 0;
+    }
+    text->matrix[text->total_rows++] = row;
     printf("New line is started.\n");
+    return 1;
 }
 
-void insertWithReplacement(char** matrix, int total_rows) {
-    int row_index;
-    int sym_index;
-    char buffer[128];
+int insertWithReplacement(Snapshot* text) {
+    int row_index, sym_index;
+    char* replacement;
+    if (!askPosition(text, &row_index, &sym_index)) return 0;
+    if (!askLine("Enter text for replacement: ", &replacement)) return 0;
 
-    printf("Enter line index (starting from 0): ");
-    if (scanf("%d", &row_index) != 1) return;
-
-    if (row_index < 0 || row_index >= total_rows) {
-        printf("Error: Invalid line index!\n");
-        return;
+    char** row = &text->matrix[row_index];
+    size_t old_len = strlen(*row);
+    size_t new_len = strlen(replacement);
+    size_t end = sym_index + new_len;
+    int changed = new_len > 0 && (end <= old_len || resizeRow(row, end));
+    if (changed) {
+        memcpy(*row + sym_index, replacement, new_len);
+        if (end > old_len) (*row)[end] = '\0';
+        printf("Text successfully replaced in line %d.\n", row_index);
     }
-
-    int old_len = (int)strlen(matrix[row_index]);
-    printf("Enter symbol index inside the line (0 to %d): ", old_len);
-    if (scanf("%d", &sym_index) != 1) return;
-
-    if (sym_index < 0 || sym_index > old_len) {
-        printf("Error: Invalid symbol index!\n");
-        return;
-    }
-
-    printf("Enter text for replacement: ");
-    int c;
-    while ((c = getchar()) != '\n' && c != EOF);
-    if (fgets(buffer, sizeof(buffer), stdin) == NULL) return;
-
-    int new_len = (int)strlen(buffer);
-    if (new_len > 0 && buffer[new_len - 1] == '\n') {
-        buffer[new_len - 1] = '\0';
-        new_len--;
-    }
-
-
-    int total_len = (sym_index + new_len > old_len) ? (sym_index + new_len) : old_len;
-
-
-    matrix[row_index] = (char*)realloc(matrix[row_index], (total_len + 1) * sizeof(char));
-
-    for (int i = 0; i < new_len; i++) {
-        matrix[row_index][sym_index + i] = buffer[i];
-    }
-    matrix[row_index][total_len] = '\0';
-
-    printf("Text successfully replaced in line %d.\n", row_index);
+    free(replacement);
+    return changed;
 }
 
-void deleteText(char** matrix, int total_rows) {
-    int row_index;
-    int sym_index;
-	int num_to_delete;
+int deleteText(Snapshot* text) {
+    int row_index, sym_index, count;
+    if (!askRange(text, "delete", &row_index, &sym_index, &count)) return 0;
 
-    printf("Enter line index (starting from 0): ");
-    if (scanf("%d", &row_index) != 1) return;
-
-    if (row_index < 0 || row_index >= total_rows) {
-        printf("Error: Invalid line index!\n");
-        return;
-    }
-
-    int old_len = (int)strlen(matrix[row_index]);
-    printf("Enter symbol index (0 to %d): ", old_len);
-    if (scanf("%d", &sym_index) != 1) return;
-
-    if (sym_index < 0 || sym_index > old_len) {
-        printf("Error: Invalid symbol index!\n");
-        return;
-    }
-    printf("Enter number of characters to delete (0 to %d): ", old_len);
-    if (scanf("%d", &num_to_delete) != 1) return;
-    if(sym_index + num_to_delete > old_len) {
-        printf("Error: Too many characters to delete!\n");
-        return;
-
-    }
-    for (int i = sym_index + num_to_delete; i <= old_len; i++) {
-        matrix[row_index][i - num_to_delete] = matrix[row_index][i];
-    }
-    matrix[row_index] = (char*)realloc(matrix[row_index], (old_len - num_to_delete + 1) * sizeof(char));
-
-	printf("Text successfully deleted from line %d.\n", row_index);
+    removeRange(text->matrix[row_index] + sym_index, count);
+    printf("Text successfully deleted from line %d.\n", row_index);
+    return count > 0;
 }
 
-void copyText(char** matrix, int total_rows, char** clipboard_ptr) {
-    int row_index;
-	int sym_index;
-	int num_to_copy;
-
-
-    printf("Enter line index (starting from 0): ");
-    if (scanf("%d", &row_index) != 1) return;
-
-    if (row_index < 0 || row_index >= total_rows) {
-        printf("Error: Invalid line index!\n");
-        return;
-    }
-
-    int old_len = (int)strlen(matrix[row_index]);
-    printf("Enter symbol index (0 to %d): ", old_len);
-    if (scanf("%d", &sym_index) != 1) return;
-
-    if (sym_index < 0 || sym_index > old_len) {
-        printf("Error: Invalid symbol index!\n");
-        return;
-    }
-    printf("Enter number of characters to copy (0 to %d): ", old_len);
-    if (scanf("%d", &num_to_copy) != 1) return;
-    if (sym_index + num_to_copy > old_len) {
-        printf("Error: Too many characters to copy!\n");
-        return;
-
-    }
-    free(*clipboard_ptr);
-    *clipboard_ptr = (char*)malloc((num_to_copy + 1) * sizeof(char));
-
-
-    for (int i = 0; i < num_to_copy; i++) {
-        (*clipboard_ptr)[i] = matrix[row_index][sym_index + i];
-    }
-    (*clipboard_ptr)[num_to_copy] = '\0';
-    printf("Text copied from line %d: %s\n", row_index, *clipboard_ptr);
+void copyText(const Snapshot* text, char** clipboard) {
+    int row_index, sym_index, count;
+    if (!askRange(text, "copy", &row_index, &sym_index, &count)) return;
+    if (!copyRange(text->matrix[row_index] + sym_index, count, clipboard)) return;
+    printf("Text copied from line %d: %s\n", row_index, *clipboard);
 }
 
-void cutText(char** matrix, int total_rows, char** clipboard_ptr) {
-    int row_index;
-    int sym_index;
-    int num_to_copy;
+int cutText(Snapshot* text, char** clipboard) {
+    int row_index, sym_index, count;
+    if (!askRange(text, "cut", &row_index, &sym_index, &count)) return 0;
 
-
-    printf("Enter line index (starting from 0): ");
-    if (scanf("%d", &row_index) != 1) return;
-
-    if (row_index < 0 || row_index >= total_rows) {
-        printf("Error: Invalid line index!\n");
-        return;
-    }
-
-    int old_len = (int)strlen(matrix[row_index]);
-    printf("Enter symbol index (0 to %d): ", old_len);
-    if (scanf("%d", &sym_index) != 1) return;
-
-    if (sym_index < 0 || sym_index > old_len) {
-        printf("Error: Invalid symbol index!\n");
-        return;
-    }
-    printf("Enter number of characters to copy (0 to %d): ", old_len);
-    if (scanf("%d", &num_to_copy) != 1) return;
-    if (sym_index + num_to_copy > old_len) {
-        printf("Error: Too many characters to copy!\n");
-        return;
-
-    }
-    free(*clipboard_ptr);
-    *clipboard_ptr = (char*)malloc((num_to_copy + 1) * sizeof(char));
-
-
-    for (int i = 0; i < num_to_copy; i++) {
-        (*clipboard_ptr)[i] = matrix[row_index][sym_index + i];
-    }
-    (*clipboard_ptr)[num_to_copy] = '\0';
-    for (int i = sym_index + num_to_copy; i <= old_len; i++) {
-        matrix[row_index][i - num_to_copy] = matrix[row_index][i];
-    }
-    matrix[row_index] = (char*)realloc(matrix[row_index], (old_len - num_to_copy + 1) * sizeof(char));
+    char* from = text->matrix[row_index] + sym_index;
+    if (!copyRange(from, count, clipboard)) return 0;
+    removeRange(from, count);
     printf("Text successfully cut from line %d.\n", row_index);
+    return count > 0;
 }
 
-void pasteText(char** matrix, int total_rows, char* clipboard) {
-    if (clipboard == NULL) {
+int pasteText(Snapshot* text, const char* clipboard) {
+    if (clipboard == NULL || clipboard[0] == '\0') {
         printf("Clipboard is empty! Nothing to paste.\n");
-        return;
+        return 0;
     }
-    int row_index;
-    int sym_index;
-    printf("Enter line index to paste into (starting from 0): ");
-    if (scanf("%d", &row_index) != 1) return;
-    if (row_index < 0 || row_index >= total_rows) {
-        printf("Error: Invalid line index!\n");
-        return;
-    }
-    int old_len = (int)strlen(matrix[row_index]);
-    printf("Enter symbol index inside the line (0 to %d): ", old_len);
-    if (scanf("%d", &sym_index) != 1) return;
-    if (sym_index < 0 || sym_index > old_len) {
-        printf("Error: Invalid symbol index!\n");
-        return;
-    }
-    int new_len = (int)strlen(clipboard);
-    int total_len = old_len + new_len;
-    matrix[row_index] = (char*)realloc(matrix[row_index], (total_len + 1) * sizeof(char));
-    for (int i = old_len; i >= sym_index; i--) {
-        matrix[row_index][i + new_len] = matrix[row_index][i];
-    }
-    for (int i = 0; i < new_len; i++) {
-        matrix[row_index][sym_index + i] = clipboard[i];
-    }
-    matrix[row_index][total_len] = '\0';
+    int row_index, sym_index;
+    if (!askPosition(text, &row_index, &sym_index)) return 0;
+
+    char** row = &text->matrix[row_index];
+    size_t old_len = strlen(*row);
+    size_t new_len = strlen(clipboard);
+    if (!resizeRow(row, old_len + new_len)) return 0;
+
+    char* to = *row + sym_index;
+    memmove(to + new_len, to, old_len - sym_index + 1);
+    memcpy(to, clipboard, new_len);
     printf("Text successfully pasted into line %d.\n", row_index);
+    return 1;
 }
 
-void searchText(char** matrix, int total_rows) {
-    char query[128];
-    printf("Enter text to search: ");
-
-    if (fgets(query, sizeof(query), stdin) == NULL) return;
-
-    int len = (int)strlen(query);
-    if (len > 0 && query[len - 1] == '\n') {
-        query[len - 1] = '\0';
-    }
+void searchText(const Snapshot* text) {
+    char* query;
+    if (!askLine("Enter text to search: ", &query)) return;
 
     printf("\n--- Search Results ---\n");
     int found_any = 0;
-    int i = 0;
-
-    while (i < total_rows) {
-        if (strstr(matrix[i], query) != NULL) {
-            printf("[Line %d]: %s\n", i, matrix[i]);
+    for (int i = 0; i < text->total_rows; i++) {
+        if (strstr(text->matrix[i], query) != NULL) {
+            printf("[Line %d]: %s\n", i, text->matrix[i]);
             found_any = 1;
         }
-        i++;
     }
     if (!found_any) {
         printf("No matches found for '%s'.\n", query);
     }
     printf("----------------------\n");
+    free(query);
 }

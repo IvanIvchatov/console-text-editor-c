@@ -1,21 +1,22 @@
 #ifndef SNAPSHOT_H
 #define SNAPSHOT_H
 
+#define HISTORY_SIZE 3
+
 typedef struct {
     char** matrix;
     int total_rows;
 } Snapshot;
 
-extern Snapshot previous_stack[3];
-extern int previous_top;
-extern Snapshot future_stack[3];
-extern int future_top;
-
-Snapshot copySnapshot(char** matrix, int total_rows);
+// Both return 1 on success and 0 if there is not enough memory.
+int createEmptyText(Snapshot* s);
+int copySnapshot(const Snapshot* source, Snapshot* copy);
 void freeSnapshot(Snapshot* s);
-void pushPrevious(char** matrix, int total_rows);
-void clearStack(Snapshot* stack, int* top);
-void previousCommand(char*** matrix, int* total_rows);
-void futureCommand(char*** matrix, int* total_rows);
+
+// Remembers the text as it was before an edit. Takes ownership of the snapshot.
+void rememberPrevious(Snapshot before);
+void previousCommand(Snapshot* text);
+void futureCommand(Snapshot* text);
+void clearHistory(void);
 
 #endif
